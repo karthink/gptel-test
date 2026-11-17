@@ -15,7 +15,7 @@ The included Makefile defaults to this submodule layout.  For sibling
 checkouts, set =GPTEL_DIR= to the gptel source directory:
 
 #+begin_src shell
-GPTEL_DIR=../otakup0pe-gptel make test
+GPTEL_DIR=../gptel make test
 #+end_src
 
 The test command ignores user init files but initializes installed packages so
