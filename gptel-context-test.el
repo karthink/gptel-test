@@ -18,6 +18,7 @@
 (require 'ert)
 (require 'gptel)
 (require 'gptel-context)
+(require 'gptel-test-backends)
 
 ;;; Helper functions
 
@@ -778,6 +779,41 @@ must not appear as an entry."
       (delete-file txt-file)
       (delete-file png-file)
       (delete-directory dir))))
+
+;;; OpenAI audio input tests
+
+(ert-deftest gptel-context-test-openai-audio-input ()
+  "Test that WAV and MP3 media become OpenAI \"input_audio\" parts.
+`mailcap' reports WAV files as \"audio/x-wav\" on many systems, so
+that MIME type must be accepted alongside \"audio/wav\"."
+  (let* ((content "RIFF\x00\x00\x00\x00WAVEfake")
+         (wav-file (gptel-context-test--make-binary-file ".wav" content))
+         (mp3-file (gptel-context-test--make-binary-file ".mp3" "ID3fake")))
+    (unwind-protect
+        (let ((parts (gptel--openai-parse-multipart
+                      `((:media ,wav-file :mime "audio/x-wav")
+                        (:media ,mp3-file :mime "audio/mpeg")))))
+          (should (= (length parts) 2))
+          (let ((wav (aref parts 0)) (mp3 (aref parts 1)))
+            (should (equal (plist-get wav :type) "input_audio"))
+            (should (equal (plist-get (plist-get wav :input_audio) :format) "wav"))
+            (should (equal (plist-get (plist-get wav :input_audio) :data)
+                           (base64-encode-string content t)))
+            (should (equal (plist-get mp3 :type) "input_audio"))
+            (should (equal (plist-get (plist-get mp3 :input_audio) :format)
+                           "mp3"))))
+      (delete-file wav-file)
+      (delete-file mp3-file))))
+
+(ert-deftest gptel-context-test-openai-audio-unsupported ()
+  "Test that audio formats the Completions API rejects abort the request."
+  (let ((ogg-file (gptel-context-test--make-binary-file ".ogg" "OggSfake"))
+        (gptel-backend (alist-get 'openai gptel-test-backends)))
+    (unwind-protect
+        (should-error (gptel--openai-parse-multipart
+                       `((:media ,ogg-file :mime "audio/ogg")))
+                      :type 'user-error)
+      (delete-file ogg-file))))
 
 (provide 'gptel-context-test)
 ;;; gptel-context-test.el ends here
