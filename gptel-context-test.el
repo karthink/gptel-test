@@ -18,7 +18,7 @@
 (require 'ert)
 (require 'gptel)
 (require 'gptel-context)
-(require 'gptel-test-backends)
+(require 'gptel-openai-responses)
 
 ;;; Helper functions
 
@@ -60,6 +60,10 @@ This is a test helper that uses the production function
     :description "Test model with image input support"
     :capabilities (media)
     :mime-types ("image/png" "image/jpeg"))
+   (gptel-test-model-audio
+    :description "Test model with Ogg input support"
+    :capabilities (media)
+    :mime-types ("audio/ogg"))
    (gptel-test-model-text
     :description "Test model with no media support"
     :capabilities (tool-use json))))
@@ -783,37 +787,49 @@ must not appear as an entry."
 ;;; OpenAI audio input tests
 
 (ert-deftest gptel-context-test-openai-audio-input ()
-  "Test that WAV and MP3 media become OpenAI \"input_audio\" parts.
-`mailcap' reports WAV files as \"audio/x-wav\" on many systems, so
-that MIME type must be accepted alongside \"audio/wav\"."
-  (let* ((content "RIFF\x00\x00\x00\x00WAVEfake")
-         (wav-file (gptel-context-test--make-binary-file ".wav" content))
-         (mp3-file (gptel-context-test--make-binary-file ".mp3" "ID3fake")))
+  "Encode the same files for Chat Completions and Responses."
+  (let* ((wav (gptel-context-test--make-binary-file ".WAV" "RIFF\0WAVE"))
+         (mp3 (gptel-context-test--make-binary-file ".mp3" "ID3fake"))
+         (parts (list (list :media wav :mime "audio/x-wav")
+                      (list :media mp3 :mime "audio/mpeg"))))
     (unwind-protect
-        (let ((parts (gptel--openai-parse-multipart
-                      `((:media ,wav-file :mime "audio/x-wav")
-                        (:media ,mp3-file :mime "audio/mpeg")))))
-          (should (= (length parts) 2))
-          (let ((wav (aref parts 0)) (mp3 (aref parts 1)))
-            (should (equal (plist-get wav :type) "input_audio"))
-            (should (equal (plist-get (plist-get wav :input_audio) :format) "wav"))
-            (should (equal (plist-get (plist-get wav :input_audio) :data)
-                           (base64-encode-string content t)))
-            (should (equal (plist-get mp3 :type) "input_audio"))
-            (should (equal (plist-get (plist-get mp3 :input_audio) :format)
-                           "mp3"))))
-      (delete-file wav-file)
-      (delete-file mp3-file))))
+        (progn
+          (should (equal (gptel--openai-parse-multipart parts)
+                         [(:type "input_audio"
+                           :input_audio (:data "UklGRgBXQVZF" :format "wav"))
+                          (:type "input_audio"
+                           :input_audio (:data "SUQzZmFrZQ==" :format "mp3"))]))
+          (should (equal (gptel--openai-responses-parse-multipart parts)
+                         [(:type "input_audio"
+                           :audio_url "data:audio/wav;base64,UklGRgBXQVZF")
+                          (:type "input_audio"
+                           :audio_url "data:audio/mpeg;base64,SUQzZmFrZQ==")])))
+      (delete-file wav)
+      (delete-file mp3))))
 
-(ert-deftest gptel-context-test-openai-audio-unsupported ()
-  "Test that audio formats the Completions API rejects abort the request."
-  (let ((ogg-file (gptel-context-test--make-binary-file ".ogg" "OggSfake"))
-        (gptel-backend (alist-get 'openai gptel-test-backends)))
+(ert-deftest gptel-context-test-openai-audio-mime-gate ()
+  "Let the model decide whether to include an Ogg file."
+  (let ((ogg (gptel-context-test--make-binary-file ".ogg" "OggS\0")))
     (unwind-protect
-        (should-error (gptel--openai-parse-multipart
-                       `((:media ,ogg-file :mime "audio/ogg")))
-                      :type 'user-error)
-      (delete-file ogg-file))))
+        (cl-letf (((symbol-function 'mailcap-file-name-to-mime-type)
+                   (lambda (_) "audio/ogg")))
+          (let ((gptel-model 'gptel-test-model-image-only))
+            (should-not (gptel-context--collect-media (list ogg))))
+          (let* ((gptel-model 'gptel-test-model-audio)
+                 (parts (gptel-context--collect-media (list ogg))))
+            (should (equal (gptel--openai-parse-multipart parts)
+                           [(:type "input_audio"
+                             :input_audio (:data "T2dnUwA=" :format "ogg"))]))
+            (should (equal (gptel--openai-responses-parse-multipart parts)
+                           [(:type "input_audio"
+                             :audio_url "data:audio/ogg;base64,T2dnUwA=")]))))
+      (delete-file ogg))))
+
+(ert-deftest gptel-context-test-openai-audio-url ()
+  "Responses requires inline audio for linked recordings."
+  (should-error (gptel--openai-responses-parse-multipart
+                 '((:url "https://example.org/a.mp3" :mime "audio/mpeg")))
+                :type 'user-error))
 
 (provide 'gptel-context-test)
 ;;; gptel-context-test.el ends here
