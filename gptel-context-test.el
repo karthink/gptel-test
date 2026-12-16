@@ -825,6 +825,21 @@ must not appear as an entry."
                              :audio_url "data:audio/ogg;base64,T2dnUwA=")]))))
       (delete-file ogg))))
 
+(ert-deftest gptel-context-test-openai-audio-mime-alias ()
+  "Send audio under the MIME type OpenAI expects.
+`mailcap' can report M4A files as \"audio/x-m4a\"."
+  (let* ((m4a (gptel-context-test--make-binary-file ".m4a" "ftypM4A"))
+         (parts (list (list :media m4a :mime "audio/x-m4a"))))
+    (unwind-protect
+        (progn
+          (should (equal (gptel--openai-parse-multipart parts)
+                         [(:type "input_audio"
+                           :input_audio (:data "ZnR5cE00QQ==" :format "m4a"))]))
+          (should (equal (gptel--openai-responses-parse-multipart parts)
+                         [(:type "input_audio"
+                           :audio_url "data:audio/mp4;base64,ZnR5cE00QQ==")])))
+      (delete-file m4a))))
+
 (ert-deftest gptel-context-test-openai-audio-url ()
   "Responses requires inline audio for linked recordings."
   (should-error (gptel--openai-responses-parse-multipart
