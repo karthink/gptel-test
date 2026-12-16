@@ -27,6 +27,28 @@
           (:success strs)))
       (setq strs (delq nil (nreverse strs))))))
 
+(cl-defmethod gptel-test--read-response ((_backend gptel-anthropic) &optional from to)
+  "Read an Anthropic SSE log, collecting the text deltas in order.
+Handles the content_block_delta events in Claude's streaming
+format."
+  (setq from (or from (point-min))
+        to (or to (point-max)))
+  (save-restriction
+    (narrow-to-region from to)
+    (goto-char from)
+    (let ((strs))
+      (while (re-search-forward "^data: *" nil t)
+        (condition-case-unless-debug err
+            (let ((json (gptel--json-read)))
+              (when (equal (map-nested-elt json '(:type)) "content_block_delta")
+                (thread-first
+                  json
+                  (map-nested-elt '(:delta :text))
+                  (push strs))))
+          (error strs)
+          (:success strs)))
+      (setq strs (delq nil (nreverse strs))))))
+
 (cl-defmethod gptel-test--read-response ((_backend gptel-gemini) &optional from to)
   (setq from (or from (point-min))
         to (or to (point-max)))
@@ -82,6 +104,11 @@ Org markup incrementally and display both in buffers."
           (setq gptel-post-response-functions nil)))))
 
 ;; Tests
+(let ((md '("some (*it" "*) text\n" "and \"_more_\" text\n" "and [**brack"
+            "eted**] text\n" "No replacement in f(*args)"))
+      (org "some (/it/) text\nand \"_more_\" text\nand [*bracketed*] text\nNo replacement in f(*args)"))
+  (gptel-org--test-conversion 7 md org)
+  (gptel-org--test-stream-conversion 7 md org))
 
 (let ((md '("" "```" "cpp" "
 " "#include" " <" "cstdio" ">
