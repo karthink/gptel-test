@@ -231,5 +231,23 @@ Tests the (gptel-backend-stream gptel-backend) check in
     (should-not (plist-get info :stream))
     (should (eq (plist-get data :stream) :json-false))))
 
+;;;; Bedrock inference parameters
+
+(ert-deftest gptel-request-test-bedrock-temperature-in-inference-config ()
+  "Bedrock sends temperature inside :inferenceConfig, not at the top level.
+The Converse API only reads sampling parameters from
+:inferenceConfig, alongside :maxTokens."
+  (let* ((backend (alist-get 'bedrock gptel-test-backends))
+         (fsm (let ((gptel-backend backend)
+                    (gptel-model 'claude-sonnet-4-6)
+                    (gptel-track-response nil)
+                    (gptel-temperature 0.3)
+                    (gptel-max-tokens 100))
+                (gptel-request "hello" :dry-run t)))
+         (data (plist-get (gptel-fsm-info fsm) :data)))
+    (should (equal (map-nested-elt data '(:inferenceConfig :temperature)) 0.3))
+    (should (equal (map-nested-elt data '(:inferenceConfig :maxTokens)) 100))
+    (should-not (plist-get data :temperature))))
+
 (provide 'gptel-request-test)
 ;;; gptel-request-test.el ends here
